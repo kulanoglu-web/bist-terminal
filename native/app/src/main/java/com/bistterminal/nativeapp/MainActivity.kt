@@ -182,57 +182,55 @@ class MainActivity:Activity() {
  }
  private fun rows()=scan.optJSONArray("rows").objects().filter{allowed(it)}
  private fun stockOptions()=rows().map{StockOption(it.optString("t"),it.optString("n"),it.optString("sec"),it.number("p"))}
- private inner class StockAdapter(private val source:List<StockOption>):BaseAdapter(),Filterable{
-  private var result:List<StockOption> = emptyList()
-  override fun getCount()=result.size
-  override fun getItem(position:Int)=result[position]
-  override fun getItemId(position:Int)=position.toLong()
-  override fun getView(position:Int,convertView:View?,parent:ViewGroup?):View{
-   val o=getItem(position)
-   return LinearLayout(this@MainActivity).apply{
-    orientation=1;setBackgroundColor(surface);setPadding(dp(13),dp(8),dp(13),dp(8))
-    val r=LinearLayout(this@MainActivity).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
-    r.addView(txt(o.symbol,16,ink,true),LinearLayout.LayoutParams(0,-2,1f));r.addView(txt(fmt(o.price)+" ₺",14,blue,true));addView(r)
-    addView(txt(o.name,12,muted).apply{maxLines=2});addView(View(this@MainActivity).apply{setBackgroundColor(border)},LinearLayout.LayoutParams(-1,dp(1)))
-   }
-  }
-  override fun getFilter():Filter=object:Filter(){
-   override fun performFiltering(constraint:CharSequence?):FilterResults{
-    val v=StockSearch.rank(source,constraint?.toString() ?: "",10)
-    return FilterResults().apply{values=v;count=v.size}
-   }
-   @Suppress("UNCHECKED_CAST")
-   override fun publishResults(constraint:CharSequence?,results:FilterResults?){result=results?.values as? List<StockOption> ?:emptyList();notifyDataSetChanged()}
-   override fun convertResultToString(resultValue:Any?):CharSequence=(resultValue as? StockOption)?.symbol ?: ""
-  }
- }
- private fun stockInput(hintText:String,initial:String="",chosen:(StockOption)->Unit):AutoCompleteTextView{
-  val options=stockOptions()
-  val a=StockAdapter(options)
-  return AutoCompleteTextView(this).apply{
+ private data class StockField(val root:LinearLayout,val input:EditText)
+ private fun stockInput(hintText:String,initial:String="",withButton:Boolean=false,chosen:(StockOption)->Unit):StockField{
+  val root=LinearLayout(this).apply{orientation=1}
+  val row=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+  val input=EditText(this).apply{
    hint=hintText;setSingleLine(true);setTextColor(ink);setHintTextColor(muted);textSize=15f
    inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
    imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-   threshold=1;setAdapter(a);setDropDownBackgroundDrawable(rounded(surface,12,border))
-   dropDownHeight=dp(240);dropDownWidth=ViewGroup.LayoutParams.MATCH_PARENT
    background=rounded(surface,12,border);setPadding(dp(12),dp(10),dp(12),dp(10));minHeight=dp(46)
-   setText(initial,false);setSelectAllOnFocus(initial.isNotEmpty())
-   setOnItemClickListener{_,_,pos,_->val picked=a.getItem(pos);chosen(picked)}
-   setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){submitStock(this,chosen);true}else false}
+   setText(initial);setSelectAllOnFocus(initial.isNotEmpty())
   }
+  val lp=LinearLayout.LayoutParams(0,dp(46),1f);if(withButton)lp.rightMargin=dp(7);row.addView(input,lp)
+  root.addView(row)
+  val list=LinearLayout(this).apply{orientation=1;setBackgroundColor(surface)}
+  val results=ScrollView(this).apply{background=rounded(surface,12,border);isFillViewport=false;isVerticalScrollBarEnabled=true;visibility=View.GONE;addView(list)}
+  root.addView(results,LinearLayout.LayoutParams(-1,0).apply{topMargin=dp(4)})
+  var selecting=false
+  fun dismiss(){results.visibility=View.GONE}
+  fun select(o:StockOption){
+   selecting=true;input.setText(o.symbol);input.setSelection(o.symbol.length);selecting=false;dismiss()
+   (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(input.windowToken,0)
+   input.clearFocus();chosen(o)
+  }
+  fun show(){
+   if(selecting||!input.hasFocus()){dismiss();return}
+   val values=StockSearch.rank(stockOptions(),input.text.toString(),10);list.removeAllViews()
+   if(input.text.toString().isBlank()){dismiss();return}
+   if(values.isEmpty()){list.addView(txt("Eşleşen hisse yok",13,muted).apply{setPadding(dp(12),dp(12),dp(12),dp(12))});results.layoutParams.height=dp(46);results.visibility=View.VISIBLE;results.requestLayout();return}
+   values.forEach{o->
+    val item=LinearLayout(this).apply{orientation=1;setPadding(dp(12),dp(5),dp(12),dp(5));isClickable=true;isFocusable=false;setOnClickListener{select(o)}}
+    val top=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+    top.addView(txt(o.symbol,15,ink,true).apply{setPadding(0,0,0,0)},LinearLayout.LayoutParams(0,-2,1f));top.addView(txt(fmt(o.price)+" ₺",13,blue,true).apply{setPadding(0,0,0,0)});item.addView(top)
+    item.addView(txt(o.name,12,muted).apply{setPadding(0,dp(2),0,0);maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END})
+    list.addView(item,LinearLayout.LayoutParams(-1,dp(52)));list.addView(View(this).apply{setBackgroundColor(border)},LinearLayout.LayoutParams(-1,dp(1)))
+   }
+   results.layoutParams.height=dp(minOf(values.size,3)*53);results.visibility=View.VISIBLE;results.scrollTo(0,0);results.requestLayout()
+  }
+  fun submit(){
+   val found=StockSearch.resolve(stockOptions(),input.text.toString())
+   if(found!=null){select(found);return}
+   input.requestFocus();show();toast(if(input.text.toString().isBlank())"Hisse kodu veya şirket adı gir" else "Listeden hisse seç")
+  }
+  if(withButton)row.addView(button("Ara",true){submit()},LinearLayout.LayoutParams(dp(64),dp(46)))
+  input.addTextChangedListener(object:TextWatcher{override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){};override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){if(!selecting)show()};override fun afterTextChanged(s:Editable?){} })
+  input.setOnFocusChangeListener{_,focused->if(focused)show() else dismiss()}
+  input.setOnEditorActionListener{_,id,_->if(id==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){submit();true}else false}
+  return StockField(root,input)
  }
- private fun submitStock(input:AutoCompleteTextView,chosen:(StockOption)->Unit){
-  val text=input.text.toString();val found=StockSearch.resolve(stockOptions(),text)
-  if(found==null){input.requestFocus();input.showDropDown();toast(if(text.isBlank())"Hisse kodu veya şirket adı gir" else "Listeden hisse seç");return}
-  input.setText(found.symbol,false);input.dismissDropDown();chosen(found)
- }
- private fun stockSearchRow(initial:String="",hintText:String="Hisse ara (THYAO)"):LinearLayout{
-  val input=stockInput(hintText,initial){openStock(it.symbol)}
-  val row=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
-  val lp=LinearLayout.LayoutParams(0,dp(46),1f);lp.rightMargin=dp(7);row.addView(input,lp)
-  row.addView(button("Ara",true){submitStock(input){openStock(it.symbol)}},LinearLayout.LayoutParams(dp(64),dp(46)))
-  return row
- }
+ private fun stockSearchRow(initial:String="",hintText:String="Hisse ara (THYAO)"):LinearLayout=stockInput(hintText,initial,true){openStock(it.symbol)}.root
  private fun hideKeyboard(){
   val focused=currentFocus
   if(focused!=null){(getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(focused.windowToken,0);focused.clearFocus()}
@@ -269,7 +267,7 @@ class MainActivity:Activity() {
    runOnUiThread{if(!isDestroyed){
     networkFailed=fresh==null;lastFetch=System.currentTimeMillis();if(fresh!=null)scan=fresh
     setStatus()
-    if(currentFocus !is AutoCompleteTextView && currentFocus !is EditText)render(keep=true)
+    if(currentFocus !is EditText)render(keep=true)
    }}
    val aux=listOf("agent.json","agent-sim.json","ctx.json","reports.json")
    val values=if(fresh==null)aux.map{Market.cached(this,it)}else{
@@ -280,7 +278,7 @@ class MainActivity:Activity() {
     val notify=manualRefresh;manualRefresh=false;refreshRunning=false
     values[0]?.let{agent=it};values[1]?.let{simulation=it};values[2]?.let{ctx=it};values[3]?.let{reports=it}
     setStatus()
-    if(currentFocus !is AutoCompleteTextView && currentFocus !is EditText)render(keep=true)
+    if(currentFocus !is EditText)render(keep=true)
     if(notify)toast(if(fresh!=null)"Veriler güncellendi" else "Bağlantı yok; son kayıtlı veriler gösteriliyor")
     loadPortfolioRisk();if(page==2&&ticker.isNotEmpty())loadStockDetails(ticker,notify)
     if(page==1&&intradayMode&&fresh!=null)loadIntraday(notify)
@@ -301,11 +299,11 @@ class MainActivity:Activity() {
   val m=ctx?.optJSONArray("macro").objects();val main=m.firstOrNull{it.optString("k")=="XU100.IS"}
   if(main!=null)card("BIST 100"){box->
    val r=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
-   r.addView(txt(fmt(main.number("p")),32,ink,true),LinearLayout.LayoutParams(0,-2,1f))
+   r.addView(txt(String.format(Locale("tr","TR"),"%,.2f",main.number("p")),32,ink,true),LinearLayout.LayoutParams(0,-2,1f))
    val change=main.number("d1");r.addView(tag(pct(change),tone(change),if(change>=0)positiveBg else negativeBg));box.addView(r)
    box.addView(txt("Son seans • 5g "+pct(main.number("d5"))+"   |   20g "+pct(main.number("d20")),12,muted))
    val usd=m.firstOrNull{it.optString("k")=="USDTRY=X"};val eur=m.firstOrNull{it.optString("k")=="EURTRY=X"};val b30=m.firstOrNull{it.optString("k")=="XU030.IS"}
-   metricRow(box,stat("BIST 30",fmt(b30.number("p"),0),tone(b30.number("d1"))),stat("USD/TRY",fmt(usd.number("p"))),stat("EUR/TRY",fmt(eur.number("p"))))
+   metricRow(box,stat("BIST 30",if(b30.number("p").isFinite())String.format(Locale("tr","TR"),"%,.0f",b30.number("p")) else "—",tone(b30.number("d1"))),stat("USD/TRY",fmt(usd.number("p"))),stat("EUR/TRY",fmt(eur.number("p"))))
    box.addView(button("Piyasa ayrıntıları"){go(5)},LinearLayout.LayoutParams(-1,-2))
   }
   if(riskMap.values.any{it.label=="STOP"||it.label=="ZAYIF"})card("Portföy uyarıları"){box->riskMap.forEach{(t,r)->if(r.label=="STOP"||r.label=="ZAYIF"){val v=txt(t+" • "+r.label+" • "+pct(r.pl),16,red,true);box.addView(v);box.addView(txt(r.message,12,muted));v.setOnClickListener{openStock(t)}}}}
@@ -313,12 +311,12 @@ class MainActivity:Activity() {
   val r=rows();val br=scan.optJSONObject("br")
   val buy=r.count{x->signal(x).contains("AL")};val sell=r.count{x->signal(x).contains("SAT")};val wait=(r.size-buy-sell).coerceAtLeast(0)
   card("BIST radar"){box->
-   metricRow(box,stat("İzlenen hisseler",r.size.toString()),stat("50g ort. üzerinde",pct(br.number("a50"))))
+   metricRow(box,stat("İzlenen hisseler",r.size.toString()),stat("50g ort. üzerinde",fmt(br.number("a50")*100,1)+"%"))
    val segments=LinearLayout(this).apply{clipToOutline=true;background=rounded(field,8)}
    listOf(buy to green,wait to muted,sell to red).forEach{(n,c)->if(n>0)segments.addView(View(this).apply{setBackgroundColor(c)},LinearLayout.LayoutParams(0,dp(9),n.toFloat()))}
    val slp=LinearLayout.LayoutParams(-1,dp(9));slp.topMargin=dp(7);slp.bottomMargin=dp(7);box.addView(segments,slp)
    metricRow(box,stat("AL",buy.toString(),green),stat("İZLE",wait.toString(),muted),stat("SAT",sell.toString(),red))
-   line(box,"200g ort. üzerinde",pct(br.number("a200")))
+   line(box,"200g ort. üzerinde",fmt(br.number("a200")*100,1)+"%")
    if(br.number("a50")<.2&&scan.optInt("mkt",1)==0)box.addView(txt("Piyasa çöküş rejimi • AL sinyalleri riskli",13,red,true))
    box.addView(button("Radarın tamamını aç",true){intradayMode=false;radarFilter=0;go(1)})
   }
@@ -335,9 +333,8 @@ class MainActivity:Activity() {
   title("Radar")
   controls(screen,listOf("Günlük","Gün içi 15 dk"),if(intradayMode)1 else 0){intradayMode=it==1;if(intradayMode)loadIntraday();render()}
   if(intradayMode){intraday();return}
-  note("Model: kesitsel 10/20 seans; güçlü AL üst %3, AL üst %10, SAT alt %10. ? = zayıf geçmiş kanıt.")
-  val search=stockInput("Hisse / şirket / sektör",query){openStock(it.symbol)}
-  screen.addView(search)
+  val searchField=stockInput("Hisse / şirket / sektör",query){openStock(it.symbol)}
+  val search=searchField.input;screen.addView(searchField.root)
   appendSpace(screen,8)
   val filterValues=listOf("Tümü","AL","SAT","Kırılım","Sıçrama","Temettü","Temel","İZLE","Düşüş","Analist","Ziraat")
   val sortValues=listOf("Model","Günlük değişim","Hacim","Hisse A–Z")
@@ -470,12 +467,12 @@ class MainActivity:Activity() {
  private fun addPosition(initial:String){
   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),0,dp(20),0)}
   val t=stockInput("Hisse kodu veya şirket",initial){o->toast(o.symbol+" • "+fmt(o.price)+" ₺; alış fiyatını gir")};val q=entry("Lot",true);val c=entry("Gerçek alış fiyatı",true);val date=entry("Alış tarihi YYYY-MM-DD");val today=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(java.util.Date());date.setText(today)
-  box.addView(t);appendSpace(box);box.addView(q);if(!paper){appendSpace(box);box.addView(c);appendSpace(box);box.addView(date)}
+  box.addView(t.root);appendSpace(box);box.addView(q);if(!paper){appendSpace(box);box.addView(c);appendSpace(box);box.addView(date)}
   val virtual=paper
   if(virtual && networkFailed){toast("Sanal işlem için bağlantı gerekli.");return}
   val dialog=dialog().setTitle(if(virtual)"Sanal pozisyon" else "Gerçek işlem kaydı").setView(box).setNegativeButton("İptal",null).setPositiveButton("Kaydet",null).create()
   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-   val sym=StockSearch.resolve(stockOptions(),t.text.toString())?.symbol ?: "";val qty=q.text.toString().replace(',','.').toDoubleOrNull();val purchase=if(virtual)price(sym) else c.text.toString().replace(',','.').toDoubleOrNull() ?: Double.NaN
+   val sym=StockSearch.resolve(stockOptions(),t.input.text.toString())?.symbol ?: "";val qty=q.text.toString().replace(',','.').toDoubleOrNull();val purchase=if(virtual)price(sym) else c.text.toString().replace(',','.').toDoubleOrNull() ?: Double.NaN
    if(!symbolOk(sym)||qty==null||!qty.isFinite()||qty<=0||!purchase.isFinite()||purchase<=0){toast("Geçerli işlem bilgisi veya piyasa verisi gerekli.");return@setOnClickListener}
    val d=if(virtual)today else date.text.toString().trim();val parser=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).apply{isLenient=false}
    if(!d.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))||try{parser.parse(d)==null}catch(_:Exception){true}){toast("Geçerli alış tarihi gerekli");return@setOnClickListener}
