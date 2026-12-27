@@ -1,3 +1,4 @@
+import { scanStrength } from './strength.mjs';
 // AJAN PORTFÖY (eToro "agent portfolio" mantığının BIST uyarlaması, SANAL)
 // Her tamamlanmış seans için bir kez çalışır: önceki günün emirlerini bugünün AÇILIŞ fiyatından doldurur,
 // kapanışa göre çıkış/giriş kararı verir ve emirleri ertesi gün açılışa bırakır (ileriye bakma yok).
@@ -23,7 +24,12 @@ export function runAgent(prev, { R, rows, liq, crash }) {
   liq.forEach(t => { const b = B[t]; if (b && b.length) { const d = ds(b[b.length - 1].t); cnt[d] = (cnt[d] || 0) + 1; } });
   const D = Object.entries(cnt).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? 1 : -1))[0]?.[0];
   if (!D) return { AG, changed: false, msg: 'gün bulunamadı' };
+  if (D === AG.last && !AG.watch) {
+    AG.watch = scanStrength(B, liq, D, ds);
+    return { AG, changed: true, msg: 'izleme listesi eklendi ' + D };
+  }
   if (AG.last && D <= AG.last) return { AG, changed: false, msg: 'gün zaten işlendi ' + D };
+  AG.watch = scanStrength(B, liq, D, ds);
   if (!AG.start) AG.start = D;
   const barOn = (t, d) => (B[t] || []).find(b => ds(b.t) === d);
   const closeAt = (t, d) => { const a = (B[t] || []).filter(b => ds(b.t) <= d); return a.length ? a[a.length - 1].c : null; };

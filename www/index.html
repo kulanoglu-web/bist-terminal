@@ -360,11 +360,34 @@ const agAmt=()=>{try{return+localStorage.getItem('btag_amt')||50000}catch(e){ret
 function agCurve(E){if(!E||E.length<2)return'';const W=320,H=110,all=E.flatMap(o=>[o.e,o.b]),mx=Math.max(...all),mn=Math.min(...all),X=i=>i/(E.length-1)*W,Y=v=>6+(1-(v-mn)/((mx-mn)||1))*(H-12),ln=k=>E.map((o,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(o[k]).toFixed(1)).join(' ');
 return`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block"><path d="${ln('b')}" fill="none" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="4 3"/><path d="${ln('e')}" fill="none" stroke="var(--c)" stroke-width="2.2"/></svg><div class="note"><span style="color:var(--c)">━ Ajan</span> · <span class="m">┅ Likit hisselerin eşit ağırlıklı ortalaması</span> · ${dmy(E[0].d)} → ${dmy(E[E.length-1].d)}</div>`}
 function agStats(A){const E=A.eq||[],l=E[E.length-1],L=A.log||[],dd=k=>{let pk=0,m=0;E.forEach(o=>{pk=Math.max(pk,o[k]);m=Math.min(m,o[k]/pk-1)});return m};return{l,ret:l?l.e/A.cfg.cash0-1:0,bret:l?l.b/A.cfg.cash0-1:0,n:L.length,win:L.length?L.filter(x=>x.pl>0).length/L.length:null,avg:L.length?L.reduce((s,x)=>s+x.pl,0)/L.length:null,dd:dd('e'),bdd:dd('b')}}
+function strengthCards(w) {
+  if (!w) return '<div class="card note">Güç taraması için yeni ajan verisi bekleniyor.</div>';
+  const pct = n => n == null ? '—' : (n > 0 ? '+' : '') + n.toFixed(2).replace('.', ',') + '%';
+  const cell = n => '<td class="' + (n > 0 ? 'g' : n < 0 ? 'r' : '') + '">' + pct(n) + '</td>';
+  function table(list, long) {
+    const label = long ? 'Uzun vadeli yükseliş' : w.market < 0 ? 'Düşüşe rağmen yükselenler' : 'Bugün yükselenler';
+    const rows = list.filter(r=>/^[A-Z0-9._-]+$/.test(r.t)).map(r =>
+      '<tr><td><b class="c" data-a="o:' + r.t + '">' + r.t + '</b></td>' + cell(r.day) +
+      (long ? cell(r.half) + cell(r.year) + cell(r.above) :
+        cell(r.week) + '<td>' + (w.market == null ? '—' : (r.day-w.market).toFixed(2).replace('.', ',')) + '</td>') + '</tr>');
+    const grid = rr => '<div class="scroll"><table><thead><tr><th>Hisse</th><th>Gün</th>' +
+      (long ? '<th>6 ay</th><th>1 yıl</th><th>HO200 farkı</th>' : '<th>5 seans</th><th>Sepet farkı (puan)</th>') +
+      '</tr></thead><tbody>' + rr.join('') + '</tbody></table></div>';
+    return '<div class="card"><h3>' + label + ' · ' + rows.length + '</h3><div class="note">' +
+      (long ? '126 ve 252 seans getirisi pozitif, kapanış 200 günlük ortalamanın üzerinde. Ortalama 20 seans öncesine göre yükseliyor. 6 aya göre sıralı. İncelenen: ' + w.years + '/' + w.universe + ' · Eksik veri veya %50 ve üzeri günlük değişim varsa dönem dışlanır.' :
+        'Son kapanış · ' + dmy(w.date) + ' · Eşit ağırlıklı likit sepet (BIST 100 değil): ' + pct(w.market) + ' · ' + w.coverage + '/' + w.universe) +
+      '</div>' + (rows.length ? grid(rows.slice(0,5)) : '<p class="m">' + ((long ? w.years : w.coverage) ? 'Koşulları sağlayan hisse yok.' : 'Yeterli veri yok.') + '</p>') +
+      (rows.length > 5 ? '<details><summary>Diğer ' + (rows.length-5) + ' hisse</summary>' + grid(rows.slice(5)) + '</details>' : '') + '</div>';
+  }
+  return '<div class="note">İzleme listeleri · Alım emri değildir. Fiyat değişimi, temettü hariç.</div>' +
+    table(w.rising,false) + table(w.trend,true);
+}
 async function agentView(){const el=$('#pfl');if(!el)return;el.innerHTML='<div class="card">Ajan verisi yükleniyor…</div>';await loadAgent();const A=AGJ,amt=agAmt();let h='';
 const rules=`<div class="card"><h3>Ajan nasıl çalışır?</h3><div style="font-size:12px;line-height:1.55">• <b>Sanal</b> 100.000 ₺ ile başlar, gerçek emir göndermez. Her iş günü seans kapandıktan sonra (≈18:45) GitHub'da bir kez çalışır.<br>• <b>Alım</b>: likit ilk 250 içinden Derece <b>A</b> (taze 55g kırılım, sakin hacim), <b>S</b> (sıçrama devamı) ve <b>B</b> (55g kırılıma yakın, güçlü trend) sinyalleri; öncelik A → S → B, eşitlikte model puanı. En çok ${A?A.cfg.max:8} pozisyon, her biri portföyün 1/${A?A.cfg.max:8}'i.<br>• <b>Satım</b>: stop altında kapanış, kârdayken zirveden 2,5×ATR geri çekilme (iz süren stop), 20/55 günlük dip kırılımı ya da ${A?A.cfg.hold:40} seans dolması.<br>• Kararlar kapanış fiyatıyla verilir, emirler <b>ertesi gün açılış</b> fiyatından gerçekleşir; işlem başına %0,1 komisyon düşülür.<br>• <b>Piyasa çöküşteyken yeni alım yapmaz</b> (uygulamadaki çöküş uyarısıyla aynı kural).</div><div class="note" style="margin-top:6px">Kurallar sabittir ve önceden yazılmıştır; sonuç ne olursa olsun burada gösterilir. Yatırım tavsiyesi değildir.</div></div>`;
 if(!A){h+=`<div class="card"><h3>Ajan henüz başlamadı</h3><div class="note">Ajan ilk kez bir sonraki seans kapanışından sonra (iş günü ≈18:45) çalışacak. O zamana kadar aşağıda geriye dönük denemeyi görebilirsin.</div></div>`}
 else{const S=agStats(A),l=S.l,posV=(A.pos||[]).reduce((s,q)=>s+q.q*(q.c||q.p),0),mine=new Set(PF.real.map(p=>p.t)),pb=(A.pend||[]).filter(p=>p.s=='AL'),ps=(A.pend||[]).filter(p=>p.s=='SAT');
 h+=`<div class="tiles"><div class="tile"><span class="m">Ajan değeri</span><b>${TL(l?l.e:A.cash)}</b><span class="m">başlangıç ${dmy(A.start)} · 100.000 ₺</span></div><div class="tile"><span class="m">Getiri / evren</span><b class="${col(S.ret)}">${pcs(S.ret,1)}</b><span class="m">evren ${pcs(S.bret,1)} · fark <span class="${col(S.ret-S.bret)}">${pcs(S.ret-S.bret,1)}</span></span></div><div class="tile"><span class="m">Pozisyon / nakit</span><b>${(A.pos||[]).length} · ${TL(A.cash)}</b><span class="m">hisselerde ${TL(posV)}</span></div><div class="tile"><span class="m">Kapanan işlem</span><b>${S.n}</b><span class="m">${S.n?'kazanan %'+f(S.win*100,0)+' · ort. '+pcs(S.avg,1):'henüz yok'}</span></div></div>`;
+h+=strengthCards(A.watch);
 if(A.note)h+=`<div class="card" style="border-color:var(--a)"><div class="note"><b class="a">Ajan notu (${dmy(A.last)}):</b> ${A.note}</div></div>`;
 if((A.eq||[]).length>1)h+=`<div class="card"><h3>Değer eğrisi</h3>${agCurve(A.eq)}<div class="note">En büyük geri çekilme: ajan ${pcs(S.dd,1)} · evren ${pcs(S.bdd,1)}</div></div>`;
 h+=`<div class="card"><h3>Kopyala: ${A.last?dmy(A.last)+' kapanışına göre ':''}yarın açılışta</h3><div class="row" style="align-items:center"><span class="m" style="flex:none">Kopyalama tutarın</span><input id="ag_amt" type="number" inputmode="numeric" value="${amt}" style="flex:1"><span class="m" style="flex:none">₺</span></div><div class="note" style="margin-bottom:6px">Ajanın her alımı portföyünün 1/${A.cfg.max}'i: senin tutarınla ${TL(amt/A.cfg.max)} / hisse. Adetler son kapanışa göre hesaplanır; gerçek emri kendi aracı kurumunda sen verirsin.</div>`+
