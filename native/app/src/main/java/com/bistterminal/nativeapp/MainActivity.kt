@@ -366,7 +366,7 @@ class MainActivity:Activity() {
   val t=r.optString("t");val p=price(t);val change=r.number("d1");val sg=signal(r)
   val row=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(0,dp(10),0,dp(10));isClickable=true;isFocusable=true;setOnClickListener{openStock(t)}}
   val left=LinearLayout(this).apply{orientation=1;addView(txt(t,16,ink,true).apply{setPadding(0,0,0,dp(2))});addView(txt(r.optString("n"),12,muted).apply{maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(0,0,0,dp(4))})
-   val meta=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
+   val meta=LinearLayout(this@MainActivity).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
    val color=sigTone(sg);meta.addView(tag(sg,color,if(color==green)positiveBg else if(color==red)negativeBg else field))
    meta.addView(txt("  "+fmt(r.number("pm")*100,0)+" / 100",11,muted));addView(meta)
   }

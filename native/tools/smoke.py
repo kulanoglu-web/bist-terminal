@@ -19,7 +19,7 @@ def nodes(tag):
 def visible(s,tag,exact=False):
     for i in range(5):
         a=nodes(tag)
-        matches=[n for n in a if n.get('package')==pkg and ((n.get('text','')==s) if exact else s in n.get('text',''))]
+        matches=[n for n in a if n.get('package')==pkg and ((n.get('text','')==s or n.get('content-desc','')==s) if exact else s in n.get('text',''))]
         if matches:return matches
         time.sleep(1)
     raise AssertionError('Missing UI '+s+' on '+tag)
@@ -35,6 +35,13 @@ def screenshot(name):
 def scroll():
     dims=re.findall(r'(\d+)x(\d+)',adb('shell','wm','size'))
     w,h=map(int,dims[-1]);adb('shell','input','swipe',str(w//2),str(h*8//10),str(w//2),str(h*4//10),'400');time.sleep(.5)
+def visible_scroll(s,tag):
+    for i in range(5):
+        a=nodes(tag+str(i))
+        m=[n for n in a if n.get('package')==pkg and s in n.get('text','')]
+        if m:return m
+        scroll()
+    raise AssertionError('Missing scroll content '+s+' on '+tag)
 def tap_scroll(s,tag):
     for i in range(4):
         a=nodes(tag+str(i))
@@ -72,10 +79,11 @@ try:
     visible('THYAO','stock',True)
     screenshot('stock')
     tap_scroll('Grafik','before-chart')
-    visible('Günlük mum grafik','chart')
+    visible_scroll('Günlük mum grafik','chart')
     screenshot('chart')
+    tap('Hisse','return-stock-top')
     tap_scroll('Teknik','before-technical')
-    visible('Tarama göstergeleri','technical')
+    visible_scroll('Tarama göstergeleri','technical')
     screenshot('technical')
     tap('Portföy','before-portfolio')
     visible('Değer ve kâr / zarar','portfolio')
