@@ -287,7 +287,8 @@ class MainActivity:Activity() {
   val cash=if(paper)portfolio.getJSONObject("paper").optDouble("cash",100000.0) else 0.0
   val pos=positions(paper).objects();val known=pos.filter{price(it.optString("t")).isFinite()}
   val value=known.sumOf{it.number("q")*price(it.optString("t"))};val cost=known.sumOf{it.number("q")*it.number("p")}
-  card("Değer ve kâr / zarar"){box->line(box,if(known.size==pos.size)"Toplam değer" else "Fiyatı bilinen pozisyonlar",fmt(value+cash)+" ₺");line(box,"Maliyet",fmt(cost)+" ₺");line(box,"K/Z",fmt(value-cost)+" ₺",tone(value-cost));line(box,"K/Z %",pct(if(cost>0)value/cost-1 else Double.NaN));if(paper)line(box,"Sanal nakit",fmt(cash)+" ₺");if(known.size!=pos.size)box.addView(txt("Bazı pozisyonlarda güncel fiyat bulunamadı.",13,red))}
+  card("Değer ve kâr / zarar"){box->line(box,if(known.size==pos.size)"Toplam değer" else "Fiyatı bilinen pozisyonlar",fmt(value+cash)+" ₺");line(box,"Maliyet",fmt(cost)+" ₺");line(box,"K/Z",fmt(value-cost)+" ₺",tone(value-cost));line(box,"K/Z %",pct(if(cost>0)value/cost-1 else Double.NaN));if(paper){line(box,"Sanal nakit",fmt(cash)+" ₺");line(box,"Toplam getiri (100.000₺ başlangıç)",pct((value+cash)/100000-1))};if(known.size!=pos.size)box.addView(txt("Bazı pozisyonlarda güncel fiyat bulunamadı.",13,red))}
+  if(value+cash>0)card("Portföy dağılımı"){box->for(q in known.sortedByDescending{it.number("q")*price(it.optString("t"))}){val t=q.optString("t");val v=q.number("q")*price(t);line(box,t,pct(v/(value+cash)))};if(paper)line(box,"Nakit",pct(cash/(value+cash)));val sectors=known.groupBy{find(it.optString("t"))?.optString("sec","") ?: ""}.mapValues{(_,qs)->qs.sumOf{it.number("q")*price(it.optString("t"))}};sectors.filter{it.key.isNotBlank()&&value>0&&it.value/value>.4}.forEach{(n,v)->box.addView(txt(n+" • "+pct(v/value)+" sektör yoğunlaşması",13,red))}}
   card("Pozisyonlar"){box->if(pos.isEmpty())box.addView(txt("Henüz pozisyon yok. Eski uygulamanın yedeğini yükleyebilirsin.",13,muted))
    pos.forEachIndexed{i,q->val t=q.optString("t");val p=price(t);val qty=q.number("q");val buy=q.number("p");val sg=signal(find(t))
     val item=txt(t+" • "+fmt(qty,0)+" lot • "+sg,17,sigTone(sg),true);box.addView(item);item.setOnClickListener{openStock(t)}
@@ -296,25 +297,27 @@ class MainActivity:Activity() {
     box.addView(button(if(paper)"Sanal sat" else "Kaydı kaldır"){removePosition(i,paper)})
    }
    box.addView(button("Pozisyon ekle"){addPosition("")})
-   if(paper){val log=portfolio.getJSONObject("paper").optJSONArray("log").objects();box.addView(txt("Kapanan sanal işlemler",15,blue,true));log.takeLast(20).reversed().forEach{line(box,it.optString("t"),pct(it.number("x")/it.number("p")-1))};box.addView(button("Sanal portföyü sıfırla"){AlertDialog.Builder(this).setMessage("100.000 ₺ ile yeniden başlatılsın mı?").setNegativeButton("İptal",null).setPositiveButton("Sıfırla"){_,_->portfolio.put("paper",JSONObject().put("cash",100000).put("pos",JSONArray()).put("log",JSONArray()));savePortfolio();render()}.show()})}
+   if(paper){val log=portfolio.getJSONObject("paper").optJSONArray("log").objects();box.addView(txt("Kapanan sanal işlemler",15,blue,true));log.takeLast(20).reversed().forEach{line(box,it.optString("t"),pct(it.number("pl").takeIf{v->v.isFinite()} ?: (it.number("x")*.999/(it.number("p")*1.001)-1)))};box.addView(button("Sanal portföyü sıfırla"){AlertDialog.Builder(this).setMessage("100.000 ₺ ile yeniden başlatılsın mı?").setNegativeButton("İptal",null).setPositiveButton("Sıfırla"){_,_->portfolio.put("paper",JSONObject().put("cash",100000).put("pos",JSONArray()).put("log",JSONArray()));savePortfolio();render()}.show()})}
   }
   card("Yedek / aktarım"){box->box.addView(button("Eski BIST Terminal yedeğini yükle"){importDialog()});box.addView(button("Yedeği paylaş"){share(portfolio.toString())});box.addView(txt("Önceki uygulamadaki yedek metni (real / paper) desteklenir. Gerçek lot ve alış maliyeti aracı kurum verisi gerektirir; piyasa fiyatı otomatik.",12,muted))}
  }
  private fun entry(h:String,numeric:Boolean=false)=EditText(this).apply{hint=h;setSingleLine(true);if(numeric)inputType=android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL}
  private fun addPosition(initial:String){
   val box=LinearLayout(this).apply{orientation=1;setPadding(dp(20),0,dp(20),0)}
-  val t=entry("Hisse kodu");t.setText(initial);val q=entry("Lot",true);val c=entry("Gerçek alış fiyatı",true)
-  box.addView(t);box.addView(q);if(!paper)box.addView(c)
+  val t=entry("Hisse kodu");t.setText(initial);val q=entry("Lot",true);val c=entry("Gerçek alış fiyatı",true);val date=entry("Alış tarihi YYYY-MM-DD");val today=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(java.util.Date());date.setText(today)
+  box.addView(t);box.addView(q);if(!paper){box.addView(c);box.addView(date)}
   val virtual=paper
   if(virtual && networkFailed){toast("Sanal işlem için bağlantı gerekli.");return}
   val dialog=AlertDialog.Builder(this).setTitle(if(virtual)"Sanal pozisyon" else "Gerçek işlem kaydı").setView(box).setNegativeButton("İptal",null).setPositiveButton("Kaydet",null).create()
   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
    val sym=t.text.toString().trim().uppercase(Locale.ROOT);val qty=q.text.toString().replace(',','.').toDoubleOrNull();val purchase=if(virtual)price(sym) else c.text.toString().replace(',','.').toDoubleOrNull() ?: Double.NaN
    if(!symbolOk(sym)||qty==null||!qty.isFinite()||qty<=0||!purchase.isFinite()||purchase<=0){toast("Geçerli işlem bilgisi veya piyasa verisi gerekli.");return@setOnClickListener}
+   val d=if(virtual)today else date.text.toString().trim();val parser=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).apply{isLenient=false}
+   if(!d.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}"))||try{parser.parse(d)==null}catch(_:Exception){true}){toast("Geçerli alış tarihi gerekli");return@setOnClickListener}
    val a=positions(virtual);val amount=qty*purchase*1.001
    if(!amount.isFinite()){toast("Geçersiz tutar");return@setOnClickListener}
    if(virtual){val p=portfolio.getJSONObject("paper");val cash=p.optDouble("cash",0.0);if(amount>cash){toast("Sanal nakit yetersiz");return@setOnClickListener};p.put("cash",cash-amount)}
-   a.put(JSONObject().put("t",sym).put("q",qty).put("p",purchase).put("d",java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(java.util.Date())).put("id",System.currentTimeMillis()));savePortfolio();dialog.dismiss();go(3)
+   a.put(JSONObject().put("t",sym).put("q",qty).put("p",purchase).put("d",d).put("id",System.currentTimeMillis()));savePortfolio();dialog.dismiss();go(3)
   }}
   dialog.show()
  }
@@ -323,7 +326,7 @@ class MainActivity:Activity() {
   val p=price(q.optString("t"))
   if(virtual&&(networkFailed||!p.isFinite())){toast("Güncel fiyat yok");return}
   AlertDialog.Builder(this).setMessage(if(virtual)"Sanal pozisyon güncel fiyattan satılsın mı?" else "Bu kayıt silinsin mi? Gerçek satış emri gönderilmez.").setNegativeButton("İptal",null).setPositiveButton("Onayla"){_,_->
-   if(virtual){val paper=portfolio.getJSONObject("paper");paper.put("cash",paper.optDouble("cash",0.0)+q.number("q")*p*.999);val log=paper.optJSONArray("log") ?: JSONArray().also{paper.put("log",it)};log.put(JSONObject().put("t",q.optString("t")).put("q",q.number("q")).put("p",q.number("p")).put("x",p))}
+   if(virtual){val paper=portfolio.getJSONObject("paper");paper.put("cash",paper.optDouble("cash",0.0)+q.number("q")*p*.999);val log=paper.optJSONArray("log") ?: JSONArray().also{paper.put("log",it)};log.put(JSONObject().put("t",q.optString("t")).put("q",q.number("q")).put("p",q.number("p")).put("x",p).put("d",q.optString("d")).put("xd",java.text.SimpleDateFormat("yyyy-MM-dd",Locale.ROOT).format(java.util.Date())).put("pl",p*.999/(q.number("p")*1.001)-1))}
    a.remove(i);savePortfolio();render(true)
   }.show()
  }
@@ -400,13 +403,35 @@ class MainActivity:Activity() {
   card("Şirket ve finansallar"){box->line(box,"Sektör",r?.optString("sec","—") ?: "—");line(box,"Endüstri",r?.optString("ind","—") ?: "—")
    fields(box,bs,listOf("rv" to "Ciro","ni" to "Net kâr","bv" to "Hisse başına defter değeri","cr" to "Cari oran","bt" to "Beta"));fields(box,r?.optJSONObject("fd"),listOf("roe" to "ROE","nm" to "Net marj","nd" to "Net borç/FAVÖK","pb" to "PD/DD","pe" to "F/K"))
    line(box,"Fiyat / defter değeri",fmt(p/bs.number("bv")))
+   fields(box,bs,listOf("eq" to "Özkaynak","td" to "Toplam borç","cs" to "Nakit ve yatırım","om" to "Faaliyet marjı %","gm" to "Brüt marj %","ff" to "Halka açıklık %","dy" to "Temettü verimi %"))
+   val debt=bs.number("td")-bs.number("cs");line(box,"Net borç / özkaynak",fmt(debt/bs.number("eq")));line(box,"Net borç",fmt(debt));if(bs.number("cr")<1)box.addView(txt("Cari oran 1 altında: kısa vadeli yükümlülük riski.",13,red));if(debt<0)box.addView(txt("Net nakit pozisyonu.",13,green))
+   val sec=r?.optString("sec");val peers=rows().filter{it.optString("sec")==sec&&it.optInt("lq")==1}.sortedByDescending{it.optDouble("pm",0.0)};if(peers.isNotEmpty()){line(box,"Sektörde likit hisse",peers.size.toString());line(box,"Sektör model sırası",(peers.indexOfFirst{it.optString("t")==ticker}+1).toString()+"/"+peers.size)}
+   for((k,n) in listOf("p1" to "1 ay","p3" to "3 ay","p6" to "6 ay","py" to "1 yıl"))line(box,n,fmt(bs.number(k))+"%")
   }
-  card("Ortaklık ve geri alım"){box->val o=c?.opt("own");if(o==null)box.addView(txt("Kaynak veri bulunamadı",13,muted))else if(o is JSONObject){o.keys().forEach{k->val v=o.opt(k);if(v is JSONArray){box.addView(txt(k,13,blue,true));v.objects().take(20).forEach{q->box.addView(txt(q.toString(),12,ink))}}else line(box,k,v.toString().take(160))}}else box.addView(txt(o.toString().take(1800),13,muted))}
+  card("Ortaklık ve geri alım"){box->val own=c?.optJSONArray("own");if(own!=null&&own.length()>0){for(i in 0 until own.length()){val q=own.optJSONArray(i) ?:continue;line(box,q.optString(0),fmt(q.optDouble(1),1)+"%")}}else box.addView(txt("Ortaklık verisi yok",13,muted))
+   val bb=c?.optJSONObject("bb");if(bb!=null){box.addView(txt("Şirketin pay geri alımı",15,green,true));line(box,"İşlem günleri",bb.optString("n"));line(box,"Tarih",bb.optString("from")+" – "+bb.optString("to"));line(box,"Nominal / ortalama fiyat",fmt(bb.number("q"),0)+" / "+fmt(bb.number("ap")));line(box,"Program limiti kullanımı",pct(bb.number("q")/bb.number("mx")));line(box,"Fon kullanımı",pct(bb.number("q")*bb.number("ap")/bb.number("fund")));line(box,"Güncel / alım ortalaması",pct(p/bb.number("ap")-1));val a=bb.optJSONArray("last");if(a!=null)for(i in 0 until a.length()){val q=a.optJSONArray(i) ?:continue;line(box,q.optString(0),fmt(q.optDouble(1),0)+" @ "+fmt(q.optDouble(2)))}}
+   val kap=c?.optJSONArray("kap").objects();line(box,"Pay alım-satım bildirimi",kap.count{it.optString("g")=="PAY ALIM-SATIM"}.toString());line(box,"Devre kesici",kap.count{it.optString("g")=="DEVRE KESİCİ"}.toString())
+   box.addView(txt("Aracı kurum dağılımı ve yabancı takas verisi lisanslıdır; ücretsiz kaynakta yoktur. Bildirimler tek başına alım/satım yönü değildir.",12,muted))
+  }
  }
  private fun reportDetails(r:JSONObject?,p:Double,ix:Map<String,Double>){
   val f=r?.optJSONObject("fd");val d=r?.optJSONObject("dv")
   card("Değerleme kontrolü"){box->fields(box,f,listOf("ts" to "Temel skor","fv" to "Adil değer","pt" to "Analist hedefi","pe" to "F/K","pb" to "PD/DD","ev" to "FD/FAVÖK"));line(box,"Adil değere fark",pct(f.number("fv")/p-1));line(box,"Temettü verimi / yıl",pct(d.number("y"))+" / "+fmt(d.number("n"),0));line(box,"SMA50 / SMA200",fmt(ix["s50"] ?:Double.NaN)+" / "+fmt(ix["s200"] ?:Double.NaN))
    val raw=dailyData[ticker] ?: Market.cached(this,"d/"+ticker+".json");val a=raw?.optJSONArray("dv");if(a!=null&&a.length()>0){val y=java.text.SimpleDateFormat("yyyy",Locale.ROOT).apply{timeZone=java.util.TimeZone.getTimeZone("Europe/Istanbul")};val m=mutableMapOf<String,Double>();for(i in 0 until a.length()){val q=a.optJSONArray(i) ?:continue;val year=y.format(java.util.Date(q.optLong(0)*1000));m[year]=(m[year] ?:0.0)+q.optDouble(1,0.0)};m.toSortedMap(reverseOrder()).forEach{(yr,v)->line(box,yr+" temettü",fmt(v)+" ₺")}}
+  }
+  val report=reports?.optJSONObject(ticker)
+  if(report!=null)card("Analist tahminleri ve 5 kriter"){box->
+   line(box,"Kurum / tarih",report.optString("kurum")+" / "+report.optString("tarih"));line(box,"Öneri",report.optString("oneri"));line(box,"Rapor fiyatı / hedef",fmt(report.number("fiyat"))+" / "+fmt(report.number("hedef")));line(box,"Hedef potansiyeli",pct(report.number("hedef")/p-1))
+   val years=report.optJSONArray("yillar")
+   if(years!=null&&years.length()>=2){
+    val k=years.length();val fi=(0 until k).firstOrNull{years.optString(it).endsWith("T")} ?: (k-1);val bi=max(0,fi-1)
+    fun value(key:String,j:Int)=report.optJSONArray(key)?.optDouble(j,Double.NaN) ?:Double.NaN
+    val cagr=(value("netkar",k-1)/value("netkar",bi)).pow(1.0/max(1,k-1-bi))-1;val peg=value("fk",fi)/(cagr*100);val up=report.number("hedef")/p-1;val lev=value("nb_favok",fi);val mb=value("favok_marj",bi);val ml=value("favok_marj",k-1)
+    val ok=listOf(up>=.3,cagr>=.25,peg<1,ml>mb,lev<1);val gc=ok.count{it};line(box,"Temel görünüm", (if(gc>=4)"GÜÇLÜ" else if(gc==3)"ORTA" else "ZAYIF")+" ("+gc+"/5)",if(gc>=4)green else if(gc==3)muted else red)
+    listOf("Hedef potansiyeli" to pct(up),"Net kâr büyümesi" to pct(cagr),"PEG" to fmt(peg),"FAVÖK marjı" to (fmt(mb)+" → "+fmt(ml)+"%"),"Net borç/FAVÖK" to fmt(lev)).forEachIndexed{i,v->line(box,v.first,v.second,if(ok[i])green else muted)}
+    for(j in 0 until k){box.addView(txt(years.optString(j)+" • "+report.optString("para"),15,blue,true));for((key,label) in listOf("ciro" to "Ciro","favok" to "FAVÖK","netkar" to "Net kâr","favok_marj" to "FAVÖK marjı %","fk" to "F/K","fd_favok" to "FD/FAVÖK","nb_favok" to "Net borç/FAVÖK","tv" to "Temettü %"))line(box,label,fmt(value(key,j)))}
+   }
+   val summary=report.optJSONArray("ozet");if(summary!=null)for(i in 0 until summary.length())box.addView(txt(summary.optString(i),13,muted));box.addView(txt("Analist: "+report.optString("analist")+". Bu kriterler geçmişte test edilmedi, model puanına katılmaz.",12,muted))
   }
   val rec=oldReport.optJSONObject("rec")?.optJSONObject(ticker);if(rec!=null)card("Ziraat • "+oldReport.optString("tarih")){box->box.addView(txt("Arşiv; güncel hedef değildir.",13,muted));fields(box,rec,listOf("c" to "Rapor fiyatı","s1" to "1. hedef","s2" to "2. hedef","stop" to "Stop"));fields(box,oldReport.optJSONObject("sum")?.optJSONObject(ticker),listOf("beta" to "Beta","z" to "Z skor","wk" to "Haftalık ort.","mo" to "Aylık ort.","hi" to "Zirve","lo" to "Dip"))}
  }
@@ -426,7 +451,10 @@ class MainActivity:Activity() {
   }.show()
  }
  private fun modelCard(){
-  card("Model yöntemi"){box->line(box,"Model","Ridge v1 • 27 özellik");line(box,"Ufuk","10 / 20 seans");line(box,"Evren","BIST likit hisseler");box.addView(txt("Günlük özellikler kesitsel yüzdeliklere çevrilir. Üst %3 güçlü AL, üst %10 AL, alt %10 SAT. Geçmiş veriyle ölçüm yapılabilir; işlem sonucu garanti değil.",13,muted));line(box,"Sinyal kanıtı","? = zayıf geçmiş kanıt")}
+  card("Model yöntemi"){box->line(box,"Model","Ridge v1 • 27 özellik");line(box,"Ufuk","10 / 20 seans");line(box,"Evren","BIST likit hisseler");box.addView(txt("Günlük özellikler kesitsel yüzdeliklere çevrilir. Üst %3 güçlü AL, üst %10 AL, alt %10 SAT. Geçmiş veriyle ölçüm yapılabilir; işlem sonucu garanti değil.",13,muted));line(box,"Sinyal kanıtı","? = zayıf geçmiş kanıt")
+   box.addView(txt("Orijinal v13 model karnesi (arşiv; yeniden test değil)",14,blue,true));line(box,"Grup","5g / 10g / 20g")
+   for((k,v) in listOf("Güçlü AL" to "+2,2 / +3,9 / +7,8%","AL" to "+2,0 / +3,0 / +5,3%","SAT" to "−0,9 / −1,4 / −0,6%","Güçlü SAT" to "−1,8 / −2,4 / −2,0%"))line(box,k,v)
+   box.addView(txt("Orijinal rapor, 248 likit hisse, 3 yıl ve ileri dönem sınavı bildirmektedir. Bu arşiv sonuçları ortanca hisseye göre farktır; yeni doğrulama değildir.",12,muted))}
  }
  private fun toast(s:String){Toast.makeText(this,s,Toast.LENGTH_SHORT).show()}
  private fun agentPage(){
