@@ -17,17 +17,44 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - run: gradle -p native assembleDebug
-      - name: Verify native APK
+      - run: gradle -p native testDebugUnitTest assembleDebug
+      - name: Verify native APK + signature
         run: |
           APK=native/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
-          if unzip -Z1 "$APK" | grep -Ei '(^|/)(index\.html|capacitor[^/]*|native-bridge\.js)$'; then
+          if unzip -Z1 "$APK" | grep -Ei '\.(html|js)$|capacitor'; then
             echo "Unexpected web assets"; exit 1
           fi
-          cp "$APK" BistTerminal-13.1-Native.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" BistTerminal-13.2-Native.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bist-terminal-13.1-native-apk
-          path: BistTerminal-13.1-Native.apk
+          name: bist-terminal-13.2-native-apk
+          path: BistTerminal-13.2-Native.apk
           if-no-files-found: error
+  smoke:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: bist-terminal-13.2-native-apk
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            adb install BistTerminal-13.2-Native.apk
+            adb shell am start -W -n com.bistterminal.nativeapp/.MainActivity
+            sleep 7
+            adb shell uiautomator dump /sdcard/window.xml
+            adb shell cat /sdcard/window.xml > window.xml
+            grep -q 'BIST TERMINAL' window.xml
+            adb shell dumpsys activity activities | grep -E 'mResumedActivity.*com.bistterminal.nativeapp'

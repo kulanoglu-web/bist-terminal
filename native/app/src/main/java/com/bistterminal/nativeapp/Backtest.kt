@@ -7,9 +7,9 @@ import kotlin.math.*
  * and reports excess return, not actual portfolio profit. Current-universe and fitted-model bias remain.
  */
 internal object Backtest {
- private val w10=doubleArrayOf(.01317,.00183,-.00286,-.00938,.00054,-.00136,.02278,.00979,.00383,.00482,.0088,.01816,.00299,-.01337,-.00273,.00942,.00588,-.015,.01399,.00502,.00223,.00226,-.00002,.00121,.0058,-.00586,.02038)
- private val w20=doubleArrayOf(.01582,.00205,-.00287,-.00601,.00115,.00021,.02721,.00434,.00244,.00225,.00447,.02216,.00333,-.01094,-.00298,.01114,.0096,-.00886,.01407,.00304,.00103,.00067,.00067,.0025,.00172,-.002,.0168)
- private fun features(b:List<Bar>,i:Int):DoubleArray {
+ internal val w10=doubleArrayOf(.01317,.00183,-.00286,-.00938,.00054,-.00136,.02278,.00979,.00383,.00482,.0088,.01816,.00299,-.01337,-.00273,.00942,.00588,-.015,.01399,.00502,.00223,.00226,-.00002,.00121,.0058,-.00586,.02038)
+ internal val w20=doubleArrayOf(.01582,.00205,-.00287,-.00601,.00115,.00021,.02721,.00434,.00244,.00225,.00447,.02216,.00333,-.01094,-.00298,.01114,.0096,-.00886,.01407,.00304,.00103,.00067,.00067,.0025,.00172,-.002,.0168)
+ internal fun features(b:List<Bar>,i:Int):DoubleArray {
   val C=b.map{it.c};val H=b.map{it.h};val W=b.map{it.l};val V=b.map{it.v};val O=b.map{it.o}
   fun sl(a:List<Double>,n:Int)=a.subList(i-n+1,i+1)
   fun dr(k:Int)=C[k]/C[k-1]-1
@@ -31,7 +31,7 @@ internal object Backtest {
   return doubleArrayOf(C[i-21]/C[i-252]-1,C[i-21]/C[i-126]-1,C[i-21]/C[i-63]-1,-r(21),-r(5),-r(1),c/sl(C,252).maxOrNull()!!,-spread(r60),r120.count{it>0}/120.0-.5,tq,(c-s50)/spread(sl(C,50)),c/s200-1,rsi-50,V[i]/av20,av20/av120,ak/vs,ob/ov,a/c,1-frac,(c-sl(W,20).minOrNull()!!)/(sl(H,20).maxOrNull()!!-sl(W,20).minOrNull()!!).coerceAtLeast(1e-9),don(20),don(55),if(ok)1.0 else 0.0,if(!ok&&kk<4.5&&c>=.975*hh&&c<=hh&&c>s50)1.0 else 0.0,O[i]/C[i-1]-1,(H[i]-W[i])/a,-r20.maxOrNull()!!)
  }
  fun evaluate(input:List<List<Bar>>,months:Int):String {
-  val all=input.map{it.dropLast(1)}.filter{it.size>=300}
+  val all=input.map{Legacy.completed(it)}.filter{it.size>=300}
   if(all.size<20)return "Yeterli tarihsel veri yok (en az 20 hisse gerekli)."
   val index=all.map{b->b.mapIndexed{i,x->(x.time+10800)/86400 to i}.toMap()}
   val dates=index.flatMap{it.keys}.groupingBy{it}.eachCount().filterValues{it>=20}.keys.sorted().takeLast(months*31)
