@@ -36,9 +36,10 @@ internal object Market {
  @Synchronized fun cached(c:Context,path:String):JSONObject?=try{
   JSONObject(file(c,path).readFully().toString(Charsets.UTF_8)).put("_native_source","Yerel önbellek")
  }catch(_:Exception){bundled(c,path)}
+ fun online(c:Context):Boolean=try{(c.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).activeNetwork!=null}catch(_:Exception){true}
  private fun request(url:String):String {
   val conn=(URL(url).openConnection() as HttpURLConnection).apply{
-    connectTimeout=8000;readTimeout=12000;useCaches=false;setRequestProperty("Accept","application/json");setRequestProperty("User-Agent","Mozilla/5.0")
+    connectTimeout=6000;readTimeout=8000;useCaches=false;setRequestProperty("Accept","application/json");setRequestProperty("User-Agent","Mozilla/5.0")
   }
   return try{require(conn.responseCode==200){"HTTP "+conn.responseCode};conn.inputStream.bufferedReader().use{it.readText()}}finally{conn.disconnect()}
  }
@@ -47,7 +48,7 @@ internal object Market {
    try{out.write(result.toString().toByteArray(Charsets.UTF_8));af.finishWrite(out)}catch(e:Exception){af.failWrite(out);throw e}}
  }
  fun fetch(c:Context,path:String):JSONObject {
-  require(valid.matches(path))
+  require(valid.matches(path));check(online(c)){"Çevrimdışı"}
   var error:Exception?=null
   for(endpoint in listOf(base,"https://cdn.jsdelivr.net/gh/kulanoglu-web/bist-terminal@data/"))try{
    val result=JSONObject(request(endpoint+path+"?v="+System.currentTimeMillis()/60000))
@@ -77,14 +78,15 @@ internal object Market {
   }catch(_:Exception){}
   throw IllegalStateException("Yahoo veri yok")
  }
- fun daily(c:Context,t:String):JSONObject?{
+ fun daily(c:Context,t:String,force:Boolean=false):JSONObject?{
   require(symbolOk(t));val path="d/"+t+".json";val cached=cached(c,path)
+  if(!online(c))return cached
   // The actual bundled archive is usable immediately, including offline. Only fetch when
   // a newer scan exists or history is missing. Never replace newer bars with older ones.
   val scanTime=Market.cached(c,"scan.json")?.optLong("last",0) ?: 0L
   val oldBars=bars(cached);val last=oldBars.lastOrNull()?.time ?:0L
   fun day(t:Long)=(t+10800L)/86400L
-  if(oldBars.size>=260&&(System.currentTimeMillis()-cached!!.optLong("fetched",0)<60000L||
+  if(!force&&oldBars.size>=260&&(System.currentTimeMillis()-cached!!.optLong("fetched",0)<60000L||
       (scanTime>0&&day(last)>=day(scanTime))))return cached
   val archive=try{fetch(c,path).put("source","GitHub")}catch(_:Exception){null}
   if(archive!=null&&bars(archive).size>=260&&bars(archive).last().time>=last)return archive
@@ -95,6 +97,7 @@ internal object Market {
  fun intra(c:Context,t:String):JSONObject?{
   require(symbolOk(t));val path="i/"+t+".json"
   val local=cached(c,path)
+  if(!online(c))return local
   val raw=try{yahoo(t,"10d","15m")}catch(_:Exception){null}
   if(raw!=null&&(bars(raw).lastOrNull()?.time ?:0)>=(bars(local).lastOrNull()?.time ?:0)){save(c,path,raw);return raw}
   val archived=try{fetch(c,path)}catch(_:Exception){null}

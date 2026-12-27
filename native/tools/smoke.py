@@ -1,7 +1,7 @@
 import subprocess, sys, time, re, xml.etree.ElementTree as ET
 from pathlib import Path
 
-pkg='com.bistterminal.nativeapp.verified'
+pkg='com.bistterminal.nativeapp.release'
 out=Path('smoke-evidence');out.mkdir(exist_ok=True)
 def adb(*args,check=True):
     r=subprocess.run(['adb',*args],capture_output=True,text=True,timeout=60,check=check)
@@ -51,7 +51,11 @@ try:
     started=adb('shell','am','start','-W','-n',pkg+'/com.bistterminal.nativeapp.MainActivity')
     print(started);assert 'Status: ok' in started
     visible('BIST TERMINAL','home')
-    visible('İzlenen hisseler','home')
+    visible('Piyasa özeti','home')
+    visible('Arşiv / çevrimdışı','home')
+    tap('↻ Yenile','refresh')
+    visible('Arşiv / çevrimdışı','refreshed')
+    visible('↻ Yenile','refreshed')
     assert adb('shell','pidof',pkg).strip()
     screenshot('offline-home')
     tap('Radar','before-radar')
@@ -60,10 +64,12 @@ try:
     tap('Ana Sayfa','before-home')
     search=visible('Hisse ara (THYAO)','search',True)[0]
     tap_node(search)
-    adb('shell','input','text','THYAO')
-    # Search button remains visible above the keyboard.
-    tap('Ara','before-stock')
-    visible('THYAO •','stock')
+    adb('shell','input','text','THY')
+    suggestion=visible('THYAO','autocomplete',True)[0]
+    screenshot('stock-autocomplete')
+    tap_node(suggestion)
+    visible('Göreli model','stock')
+    visible('THYAO','stock',True)
     screenshot('stock')
     tap_scroll('Grafik','before-chart')
     visible('Günlük mum grafik','chart')
@@ -74,10 +80,24 @@ try:
     tap('Portföy','before-portfolio')
     visible('Değer ve kâr / zarar','portfolio')
     screenshot('portfolio')
+    tap_scroll('+ Pozisyon ekle','add-position')
+    tap('Hisse kodu veya şirket','portfolio-entry')
+    adb('shell','input','text','BIM')
+    suggestion=visible('BIMAS','portfolio-autocomplete',True)[0]
+    screenshot('portfolio-autocomplete')
+    tap_node(suggestion)
+    visible('BIMAS','selected-position',True)
+    adb('shell','input','keyevent','4')
+    time.sleep(.5)
+    if any(n.get('text')=='İptal' for n in nodes('cancel-dialog')):tap('İptal','cancel-dialog')
+    tap('Diğer','more')
+    tap('Koyu görünüm','dark-theme')
+    visible('Piyasa özeti','dark-home')
+    screenshot('dark-home')
     assert adb('shell','pidof',pkg).strip()
     crash=adb('logcat','-d','-b','crash')
     assert ('Process: '+pkg) not in crash,crash
-    print('PASS: offline first start with authentic BIST snapshot, Radar, THYAO, daily chart, technical, portfolio, process alive')
+    print('PASS: offline start, manual refresh, stock autocomplete, Radar, THYAO, chart, technical, portfolio autocomplete, dark theme')
 finally:
     (out/'crash.txt').write_text(adb('logcat','-d','-b','crash',check=False))
     adb('shell','cmd','connectivity','airplane-mode','disable',check=False)
