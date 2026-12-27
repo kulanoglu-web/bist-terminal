@@ -29,7 +29,13 @@ internal object Market {
   require(valid.matches(path))
   return AtomicFile(File(c.filesDir,"market/"+path).apply{parentFile?.mkdirs()})
  }
- @Synchronized fun cached(c:Context,path:String):JSONObject?=try{JSONObject(file(c,path).readFully().toString(Charsets.UTF_8))}catch(_:Exception){null}
+ private fun bundled(c:Context,path:String):JSONObject?=try{
+  require(valid.matches(path))
+  JSONObject(c.assets.open("market/"+path).bufferedReader(Charsets.UTF_8).use{it.readText()}).put("_native_source","Paket arşivi")
+ }catch(_:Exception){null}
+ @Synchronized fun cached(c:Context,path:String):JSONObject?=try{
+  JSONObject(file(c,path).readFully().toString(Charsets.UTF_8)).put("_native_source","Yerel önbellek")
+ }catch(_:Exception){bundled(c,path)}
  private fun request(url:String):String {
   val conn=(URL(url).openConnection() as HttpURLConnection).apply{
     connectTimeout=8000;readTimeout=12000;useCaches=false;setRequestProperty("Accept","application/json");setRequestProperty("User-Agent","Mozilla/5.0")
@@ -42,9 +48,18 @@ internal object Market {
  }
  fun fetch(c:Context,path:String):JSONObject {
   require(valid.matches(path))
-  val result=JSONObject(request(base+path+"?v="+System.currentTimeMillis()/60000))
-  if(path=="scan.json")require((result.optJSONArray("rows")?.length() ?: 0)>0)
-  save(c,path,result);return result
+  var error:Exception?=null
+  for(endpoint in listOf(base,"https://cdn.jsdelivr.net/gh/kulanoglu-web/bist-terminal@data/"))try{
+   val result=JSONObject(request(endpoint+path+"?v="+System.currentTimeMillis()/60000))
+   if(path=="scan.json")require((result.optJSONArray("rows")?.length() ?:0)>100)
+   val local=cached(c,path)
+   val remoteTime=result.optString("u");val localTime=local?.optString("u") ?: ""
+   if(remoteTime.isNotBlank()&&localTime.isNotBlank()&&remoteTime<localTime)continue
+   if(path.startsWith("d/")){require(bars(result).isNotEmpty());if((bars(local).lastOrNull()?.time ?:0)>(bars(result).lastOrNull()?.time ?:0))continue}
+   result.put("_native_source","GitHub").put("fetched",System.currentTimeMillis())
+   save(c,path,result);return result
+  }catch(e:Exception){error=e}
+  throw IllegalStateException("Güncel veri alınamadı: "+path,error)
  }
  private fun yahoo(t:String,range:String,interval:String):JSONObject {
   require(symbolOk(t))
@@ -64,18 +79,26 @@ internal object Market {
  }
  fun daily(c:Context,t:String):JSONObject?{
   require(symbolOk(t));val path="d/"+t+".json";val cached=cached(c,path)
-  // Reuse a recently fetched quotation; never allow an older archive to overwrite a newer close.
-  if(cached!=null&&System.currentTimeMillis()-cached.optLong("fetched",0)<60000)return cached
+  // The actual bundled archive is usable immediately, including offline. Only fetch when
+  // a newer scan exists or history is missing. Never replace newer bars with older ones.
+  val scanTime=Market.cached(c,"scan.json")?.optLong("last",0) ?: 0L
+  val oldBars=bars(cached);val last=oldBars.lastOrNull()?.time ?:0L
+  fun day(t:Long)=(t+10800L)/86400L
+  if(oldBars.size>=260&&(System.currentTimeMillis()-cached!!.optLong("fetched",0)<60000L||
+      (scanTime>0&&day(last)>=day(scanTime))))return cached
+  val archive=try{fetch(c,path).put("source","GitHub")}catch(_:Exception){null}
+  if(archive!=null&&bars(archive).size>=260&&bars(archive).last().time>=last)return archive
   val raw=try{yahoo(t,"3y","1d")}catch(_:Exception){null}
-  if(raw!=null){save(c,path,raw);return raw}
-  val archive=try{JSONObject(request(base+path+"?v="+System.currentTimeMillis()/300000)).put("source","GitHub").put("fetched",System.currentTimeMillis())}catch(_:Exception){null}
-  if(archive!=null&&bars(archive).size>=260&& (bars(cached).lastOrNull()?.time ?:0)<= (bars(archive).lastOrNull()?.time ?:0)){save(c,path,archive);return archive}
+  if(raw!=null&&bars(raw).lastOrNull()?.time?.let{it>=last}==true){save(c,path,raw);return raw}
   return cached
  }
  fun intra(c:Context,t:String):JSONObject?{
   require(symbolOk(t));val path="i/"+t+".json"
+  val local=cached(c,path)
   val raw=try{yahoo(t,"10d","15m")}catch(_:Exception){null}
-  if(raw!=null){save(c,path,raw);return raw}
+  if(raw!=null&&(bars(raw).lastOrNull()?.time ?:0)>=(bars(local).lastOrNull()?.time ?:0)){save(c,path,raw);return raw}
+  val archived=try{fetch(c,path)}catch(_:Exception){null}
+  if(archived!=null&&bars(archived).size>=60)return archived
   try {
    val a=JSONArray(request("https://raw.githubusercontent.com/kulanoglu-web/bist-terminal/main/www/data/i_"+t+".json?v="+System.currentTimeMillis()/300000));val b=JSONArray()
    a.objects().forEach{r->val v=listOf(r.number("o"),r.number("h"),r.number("l"),r.number("c"));if(v.all{it.isFinite()&&it>0})b.put(JSONArray().put(r.optLong("t")).put(v[0]).put(v[1]).put(v[2]).put(v[3]).put(r.optDouble("v",0.0)))}

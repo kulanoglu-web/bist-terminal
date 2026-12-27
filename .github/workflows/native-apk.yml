@@ -1,4 +1,4 @@
-name: Build Native APK
+name: Build and verify Native APK
 on:
   push:
     branches: [native-android]
@@ -10,6 +10,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: market-source
+      - name: Bundle validated real market snapshot
+        run: python3 native/tools/bundle_market.py market-source native/app/src/main/assets/market
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -18,7 +24,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle -p native testDebugUnitTest assembleDebug
-      - name: Verify native APK + signature
+      - name: Verify native APK + signature + snapshot
         run: |
           APK=native/app/build/outputs/apk/debug/app-debug.apk
           test -s "$APK"
@@ -26,19 +32,25 @@ jobs:
             echo "Unexpected web assets"; exit 1
           fi
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
-          cp "$APK" BistTerminal-13.2-Native.apk
+          unzip -p "$APK" assets/market/scan.json | python3 -c 'import json,sys; j=json.load(sys.stdin); assert len(j["rows"])>100; print(j["u"],len(j["rows"]))'
+          cp "$APK" BistTerminal-13.3-Native.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bist-terminal-13.2-native-apk
-          path: BistTerminal-13.2-Native.apk
+          name: candidate-native-13.3
+          path: BistTerminal-13.3-Native.apk
           if-no-files-found: error
   smoke:
     needs: build
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [33, 34]
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: bist-terminal-13.2-native-apk
+          name: candidate-native-13.3
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -46,15 +58,26 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
           profile: pixel_2
           disable-animations: true
-          script: |
-            adb install BistTerminal-13.2-Native.apk
-            adb shell am start -W -n com.bistterminal.nativeapp/.MainActivity
-            sleep 7
-            adb shell uiautomator dump /sdcard/window.xml
-            adb shell cat /sdcard/window.xml > window.xml
-            grep -q 'BIST TERMINAL' window.xml
-            adb shell dumpsys activity activities | grep -E 'mResumedActivity.*com.bistterminal.nativeapp'
+          script: python3 native/tools/smoke.py BistTerminal-13.3-Native.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-evidence-api-${{ matrix.api }}
+          path: smoke-evidence/
+          if-no-files-found: warn
+  verified-apk:
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate-native-13.3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bist-terminal-13.3-native-apk
+          path: BistTerminal-13.3-Native.apk
+          if-no-files-found: error

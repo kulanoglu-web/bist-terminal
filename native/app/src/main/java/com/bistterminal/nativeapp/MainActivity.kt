@@ -84,6 +84,7 @@ class MainActivity:Activity() {
   // Target SDK 34: avoids mandatory edge-to-edge for the initial native release.
   window.statusBarColor=bg;window.navigationBarColor=bg
   scan=Market.cached(this,"scan.json") ?: JSONObject()
+  networkFailed=true
   agent=Market.cached(this,"agent.json");simulation=Market.cached(this,"agent-sim.json")
   ctx=Market.cached(this,"ctx.json");reports=Market.cached(this,"reports.json")
   portfolio=try{JSONObject(prefs.getString("portfolio",null) ?: "{}")}catch(_:Exception){JSONObject()}
@@ -93,7 +94,7 @@ class MainActivity:Activity() {
   setContentView(root)
   val head=LinearLayout(this).apply{gravity=android.view.Gravity.CENTER_VERTICAL}
   head.addView(txt("BIST TERMINAL",24,ink,true),LinearLayout.LayoutParams(0,-2,1f))
-  head.addView(txt("NATIVE 13.2",11,blue,true))
+  head.addView(txt("NATIVE 13.3",11,blue,true))
   root.addView(head)
   status=txt("",11,muted);root.addView(status)
   val hs=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false}
@@ -136,24 +137,29 @@ class MainActivity:Activity() {
   h.addView(row);parent.addView(h)
  }
  private fun rows()=scan.optJSONArray("rows").objects().filter{allowed(it)}
- private fun find(t:String)=scan.optJSONArray("rows").objects().firstOrNull{it.optString("t")==t}
+ private var indexedScan:JSONObject?=null
+ private var rowIndex:Map<String,JSONObject> = emptyMap()
+ private fun find(t:String):JSONObject?{if(indexedScan!==scan){rowIndex=scan.optJSONArray("rows").objects().associateBy{it.optString("t")};indexedScan=scan};return rowIndex[t]}
  private fun price(t:String):Double {
-  val v=bars(dailyData[t]).lastOrNull()
+  val quoted=find(t).number("p")
+  val b=dailyData[t]?.optJSONArray("b")
+  val v=b?.optJSONArray((b.length()-1).coerceAtLeast(0))
+  val last=v?.optDouble(4,Double.NaN) ?:Double.NaN
   val scanTime=scan.optLong("last",0)
-  return if(v!=null&&(v.time>=scanTime||!find(t).number("p").isFinite()))v.c else find(t).number("p")
+  return if(last.isFinite()&&((v?.optLong(0) ?:0)>scanTime||!quoted.isFinite()))last else quoted
  }
  private fun tone(v:Double)=if(v>0)green else if(v<0)red else muted
  private fun sigTone(s:String)=if(s.contains("AL")&&!s.contains("?"))green else if(s.contains("SAT")&&!s.contains("?"))red else muted
- private fun setStatus(){status.text=(if(refreshRunning)"Güncelleniyor • " else if(networkFailed)"Çevrimdışı • " else "")+"Son tarama: "+scan.optString("u","veri yok").replace("T"," ").take(16)+" UTC"}
+ private fun setStatus(){status.text=(if(refreshRunning)"Güncelleniyor • " else if(networkFailed)"Arşiv / çevrimdışı • " else "GitHub • ")+"Son tarama: "+scan.optString("u","veri yok").replace("T"," ").take(16)+" UTC"}
  private fun refresh(){
   if(refreshRunning||isDestroyed)return
   refreshRunning=true;setStatus()
   worker.execute {
    val fresh=try{Market.fetch(this,"scan.json")}catch(_:Exception){null}
-   val a=Market.available(this,"agent.json")
-   val s=Market.available(this,"agent-sim.json")
-   val c=Market.available(this,"ctx.json")
-   val r=Market.available(this,"reports.json")
+   val a=if(fresh!=null)Market.available(this,"agent.json") else Market.cached(this,"agent.json")
+   val s=if(fresh!=null)Market.available(this,"agent-sim.json") else Market.cached(this,"agent-sim.json")
+   val c=if(fresh!=null)Market.available(this,"ctx.json") else Market.cached(this,"ctx.json")
+   val r=if(fresh!=null)Market.available(this,"reports.json") else Market.cached(this,"reports.json")
    runOnUiThread{if(isDestroyed)return@runOnUiThread;refreshRunning=false;networkFailed=fresh==null;lastFetch=System.currentTimeMillis();if(fresh!=null)scan=fresh
     if(a!=null)agent=a;if(s!=null)simulation=s;if(c!=null)ctx=c;if(r!=null)reports=r
     setStatus();render(keep=true);loadPortfolioRisk();if(page==2&&ticker.isNotEmpty())loadStockDetails(ticker)
@@ -229,7 +235,7 @@ class MainActivity:Activity() {
  }
  private fun openStock(t:String){
   if(!symbolOk(t))return
-  ticker=t;page=2;stockTab=0;history=bars(dailyData[t] ?: Market.cached(this,"d/"+t+".json"));stockContext=Market.cached(this,"c/"+t+".json");historicalLoading=true
+  ticker=t;page=2;stockTab=0;val cached=dailyData[t] ?: Market.cached(this,"d/"+t+".json");if(cached!=null)dailyData[t]=cached;history=bars(cached);stockContext=Market.cached(this,"c/"+t+".json");historicalLoading=history.isEmpty()
   render();scroll.scrollTo(0,0);loadStockDetails(t)
  }
  private var stockRequest=0
@@ -237,7 +243,7 @@ class MainActivity:Activity() {
   val id=++stockRequest
   details.execute{
    val hist=Market.daily(this,t);val c=Market.available(this,"c/"+t+".json")
-   runOnUiThread{if(!isDestroyed&&ticker==t&&id==stockRequest){if(hist!=null)dailyData[t]=hist;history=bars(hist);stockContext=c;historicalLoading=false;if(page==2)render(true)}}
+   runOnUiThread{if(!isDestroyed&&ticker==t&&id==stockRequest){if(hist!=null)dailyData[t]=hist;if(hist!=null)history=bars(hist);if(c!=null)stockContext=c;historicalLoading=false;if(page==2)render(true)}}
   }
  }
  private fun stock(){
@@ -248,7 +254,7 @@ class MainActivity:Activity() {
   val search=EditText(this).apply{setSingleLine(true);hint="Hisse kodu";setText(ticker);setTextColor(ink);setHintTextColor(muted)}
   val top=LinearLayout(this);top.addView(search,LinearLayout.LayoutParams(0,-2,1f));top.addView(button("Ara"){val t=search.text.toString().trim().uppercase(Locale.ROOT);if(symbolOk(t))openStock(t)});screen.addView(top)
   title(ticker+" • "+(r?.optString("n") ?: ""))
-  card{box->box.addView(txt(fmt(p)+" ₺",32,ink,true));box.addView(txt(pct(r.number("d1"))+"   "+sg,17,sigTone(sg),true));line(box,"Model yüzdeliği",pct(r.number("pm")));line(box,"Kısa 10g / Orta 20g",pct(r.number("p1"))+" / "+pct(r.number("p2")));line(box,"Fiyat kaynağı",dailyData[ticker]?.optString("source","GitHub") ?: "Tarama");history.lastOrNull()?.let{line(box,"Son fiyat tarihi",java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.ROOT).format(java.util.Date(it.time*1000)))};line(box,"Likidite sıra",r?.optString("lr","—") ?: "—");box.addView(button("Gerçek portföye ekle"){paper=false;addPosition(ticker)});box.addView(button("Sanal portföye ekle"){paper=true;addPosition(ticker)})}
+  card{box->box.addView(txt(fmt(p)+" ₺",32,ink,true));box.addView(txt(pct(r.number("d1"))+"   "+sg,17,sigTone(sg),true));line(box,"Model yüzdeliği",pct(r.number("pm")));line(box,"Kısa 10g / Orta 20g",pct(r.number("p1"))+" / "+pct(r.number("p2")));line(box,"Fiyat kaynağı",dailyData[ticker]?.optString("source",dailyData[ticker]?.optString("_native_source","GitHub") ?: "GitHub") ?: "Tarama");history.lastOrNull()?.let{line(box,"Son fiyat tarihi",java.text.SimpleDateFormat("dd.MM.yyyy HH:mm",Locale.ROOT).format(java.util.Date(it.time*1000)))};line(box,"Likidite sıra",r?.optString("lr","—") ?: "—");box.addView(button("Gerçek portföye ekle"){paper=false;addPosition(ticker)});box.addView(button("Sanal portföye ekle"){paper=true;addPosition(ticker)})}
   controls(screen,listOf("Genel","Grafik","Teknik","Araştırma","Bakış / KAP","Rapor"),stockTab){stockTab=it;render()}
   when(stockTab){
    0->{card("Temel analiz"){box->
