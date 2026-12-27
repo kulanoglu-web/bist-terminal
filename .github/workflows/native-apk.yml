@@ -2,8 +2,9 @@ name: Build Native APK
 on:
   push:
     branches: [native-android]
-    paths: ['native/**', '.github/workflows/native-apk.yml']
   workflow_dispatch:
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -17,7 +18,16 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle -p native assembleDebug
+      - name: Verify native APK
+        run: |
+          APK=native/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$APK"
+          if unzip -Z1 "$APK" | grep -Ei '(^|/)(index\.html|capacitor[^/]*|native-bridge\.js)$'; then
+            echo "Unexpected web assets"; exit 1
+          fi
+          cp "$APK" BistTerminal-13.1-Native.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: bist-terminal-native-apk
-          path: native/app/build/outputs/apk/debug/*.apk
+          name: bist-terminal-13.1-native-apk
+          path: BistTerminal-13.1-Native.apk
+          if-no-files-found: error
